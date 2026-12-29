@@ -42,7 +42,9 @@ assert.match(await (await fetch(base + path, { headers: { 'Sec-Fetch-Mode': 'nav
 ok('a room opens and its link serves the page');
 
 const sam = join(code, { ownerKey });
-assert.equal((await sam.until((m) => m.t === 'welcome')).owner, true);
+const hello = await sam.until((m) => m.t === 'welcome');
+assert.equal(hello.owner, true);
+assert.equal(hello.neurons.left, hello.neurons.limit);
 const priya = join(code);
 assert.equal((await priya.until((m) => m.t === 'welcome')).owner, false);
 await sam.until((m) => m.t === 'here' && m.n === 2);
@@ -83,6 +85,12 @@ assert.equal(summary.items.reduce((a, i) => a + i.n, 0), 4);
 assert.match(summary.items[0].what, /flat white/i);
 assert.ok(!summary.items.some((i) => /latte/i.test(i.what)));
 ok('everyone gets the round-up: 4 drinks, and no latte');
+
+const { neurons } = sam.got.findLast((m) => m.t === 'neurons');
+console.log(JSON.stringify(neurons));
+assert.ok(neurons.left < neurons.limit && neurons.left > neurons.limit - 100);
+assert.equal((await (await fetch(base + '/api/rooms')).json()).neurons.left, neurons.today);
+ok("the summary's neurons came off the room's budget and the day's");
 
 await new Promise((r) => setTimeout(r, 4200));
 sam.send({ t: 'summarize', question: 'Who needs milk?' });
