@@ -7,24 +7,26 @@
  * a quiet room costs nothing.
  *
  * From the page:  join, say, typing, summarize, end
- * To the page:    welcome, msg, typing, here, label, working, summary, notice
+ * To the page:    welcome, msg, typing, here, label, working, summary, neurons, notice
  */
 import { DurableObject } from 'cloudflare:workers';
 import { sha256 } from './budget.js';
 import {
-  CLOSE, LIFE_MS, MAX_AI_CALLS, MAX_FRAME, MAX_MESSAGES, MAX_NAME, MAX_QUESTION, MAX_SOCKETS, MAX_TEXT,
-  SUMMARY_GAP_MS, clean, cleanText, freshBucket, labelDue, takeToken
+  CLOSE, LIFE_MS, MAX_FRAME, MAX_MESSAGES, MAX_NAME, MAX_QUESTION, MAX_SOCKETS, MAX_TEXT,
+  SUMMARY_GAP_MS, clean, cleanText, freshBucket, labelDue, limitsFrom, neuronsLeft, takeToken
 } from './rules.js';
 import {
-  DEFAULT_KIND, LABEL_MODEL, isQuotaError, labelFor, labelRequest, readLabel, readSummary, summaryRequest
+  DEFAULT_KIND, LABEL_MODEL, LABEL_RATES, SUMMARY_RATES, isQuotaError, labelFor, labelRequest, neuronCost, readLabel, readSummary, summaryRequest
 } from './summary.js';
 
 const AI_WAIT_MS = 25000;
 
+const LATE = new Error('model took too long');
+
 /* Models sometimes stall. Give up, so the button comes back. */
 function inTime(work) {
   let timer;
-  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('model took too long')), AI_WAIT_MS); });
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(LATE), AI_WAIT_MS); });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
@@ -42,7 +44,7 @@ export class Room extends DurableObject {
       'CREATE TABLE messages (id INTEGER PRIMARY KEY, cid TEXT UNIQUE, who TEXT, name TEXT, text TEXT, at INTEGER)'
     );
     await this.ctx.storage.put('meta', { topic, owner: await sha256(ownerKey), opened, expires: opened + LIFE_MS });
-    await this.ctx.storage.put('ai', { kind: DEFAULT_KIND, labelAt: 0, calls: 0, summary: null });
+    await this.ctx.storage.put('ai', { kind: DEFAULT_KIND, labelAt: 0, neurons: 0, summary: null });
     await this.ctx.storage.setAlarm(opened + LIFE_MS);
   }
 
@@ -107,9 +109,65 @@ export class Room extends DurableObject {
       here: this.here(),
       label: labelFor(ai.kind),
       summary: ai.summary,
+      neurons: this.neurons(ai),
       messages: this.messages()
     });
     this.tell({ t: 'here', n: this.here() }, ws);
+    if (!me.owner) return;
+    // Only the owner's page shows neurons. Sent after, so joining never waits for it.
+    await this.checkToday();
+    const now = await this.ctx.storage.get('ai');
+    if (now) send(ws, { t: 'neurons', neurons: this.neurons(now) });
+  }
+
+  /* What the page shows: this room's budget, and today's for all rooms if known. */
+  neurons(ai) {
+    const limit = limitsFrom(this.env).roomNeurons;
+    return { left: neuronsLeft(ai.neurons, limit), limit, today: this.today ?? null };
+  }
+
+  get budget() {
+    return this.env.BUDGET.get(this.env.BUDGET.idFromName('budget'));
+  }
+
+  /* Are there neurons left today? If the count can't be had, Cloudflare decides. */
+  async checkToday() {
+    try {
+      this.today = await this.budget.neurons();
+    } catch (err) {
+      this.today = null;
+      logError('budget-failed', err);
+    }
+    return this.today !== 0;
+  }
+
+  /* Run a model, and count what it cost against this room and the day. */
+  async ask(model, rates, request) {
+    let spent = 0;
+    let out = false;
+    try {
+      const raw = await inTime(this.env.AI.run(model, request));
+      spent = neuronCost(rates, request, raw);
+      return raw;
+    } catch (err) {
+      // A late model is probably still working, and will be charged for.
+      if (err === LATE) spent = neuronCost(rates, request);
+      out = isQuotaError(err);
+      throw err;
+    } finally {
+      await this.spend(spent, out);
+    }
+  }
+
+  async spend(spent, out) {
+    if (!spent && !out) return;
+    try {
+      this.today = await this.budget.spend(spent, out);
+    } catch (err) {
+      logError('budget-failed', err); // not worth losing a summary over
+    }
+    const saved = await this.saveAi((a) => ({ ...a, neurons: (a.neurons || 0) + spent }));
+    if (saved) this.tell({ t: 'neurons', neurons: this.neurons(saved) });
   }
 
   async say(ws, me, m, now) {
@@ -141,20 +199,21 @@ export class Room extends DurableObject {
   async relabel() {
     const ai = await this.ctx.storage.get('ai');
     const count = this.count();
-    if (!ai || this.labelling || ai.calls >= MAX_AI_CALLS || !labelDue(count, ai.labelAt)) return;
+    if (!ai || this.labelling || !this.neurons(ai).left || !labelDue(count, ai.labelAt)) return;
     this.labelling = true;
     let kind = ai.kind;
     try {
+      if (!(await this.checkToday())) return;
       const { topic } = await this.ctx.storage.get('meta');
       const messages = this.messages();
-      const raw = await inTime(this.env.AI.run(LABEL_MODEL, labelRequest(topic, messages)));
+      const raw = await this.ask(LABEL_MODEL, LABEL_RATES, labelRequest(topic, messages));
       kind = readLabel(raw, new Set(messages.map((m) => m.who)).size);
     } catch (err) {
-      console.log(JSON.stringify({ event: 'label-failed', error: String(err?.message || err).slice(0, 200) }));
+      logError('label-failed', err);
     } finally {
       this.labelling = false;
     }
-    const saved = await this.saveAi((a) => ({ ...a, kind, labelAt: count, calls: a.calls + 1 }));
+    const saved = await this.saveAi((a) => ({ ...a, kind, labelAt: count }));
     if (saved && kind !== ai.kind) this.tell({ t: 'label', label: labelFor(kind) });
   }
 
@@ -169,29 +228,36 @@ export class Room extends DurableObject {
     if (old && old.seen === seen && old.question === question && (question || old.kind === ai.kind)) {
       return this.tell({ t: 'summary', summary: old });
     }
-    if (ai.calls >= MAX_AI_CALLS) return send(ws, { t: 'notice', kind: 'cap' });
+    if (!this.neurons(ai).left) return send(ws, { t: 'notice', kind: 'cap' });
     if (this.lastSummary && now - this.lastSummary < SUMMARY_GAP_MS) return send(ws, { t: 'notice', kind: 'wait' });
 
     this.working = true;
+    if (!(await this.checkToday())) {
+      this.working = false;
+      send(ws, { t: 'neurons', neurons: this.neurons(ai) });
+      return send(ws, { t: 'notice', kind: 'quota' });
+    }
     this.lastSummary = now;
     this.tell({ t: 'working', on: true });
     let result = null;
     let problem = 'failed';
     try {
       const { topic } = await this.ctx.storage.get('meta');
-      const raw = await inTime(
-        this.env.AI.run(this.env.SUMMARY_MODEL, summaryRequest(ai.kind, topic, this.messages(), question))
+      const raw = await this.ask(
+        this.env.SUMMARY_MODEL,
+        SUMMARY_RATES,
+        summaryRequest(ai.kind, topic, this.messages(), question)
       );
       result = readSummary(ai.kind, raw, question);
       console.log(JSON.stringify({ event: 'summary', kind: question ? 'question' : ai.kind, ok: !!result, usage: raw?.usage }));
     } catch (err) {
       if (isQuotaError(err)) problem = 'quota';
-      console.log(JSON.stringify({ event: 'summary-failed', error: String(err?.message || err).slice(0, 200) }));
+      logError('summary-failed', err);
     } finally {
       this.working = false;
     }
     const summary = result && { ...result, kind: ai.kind, question, seen };
-    const saved = await this.saveAi((a) => ({ ...a, calls: a.calls + 1, summary: summary || a.summary }));
+    const saved = await this.saveAi((a) => ({ ...a, summary: summary || a.summary }));
     if (!saved) return; // the room ended while the model was thinking
     this.tell({ t: 'working', on: false });
     if (summary) this.tell({ t: 'summary', summary });
@@ -201,9 +267,10 @@ export class Room extends DurableObject {
   /* Update the AI record, unless the room has gone: never bring it back. */
   async saveAi(change) {
     const ai = await this.ctx.storage.get('ai');
-    if (!ai) return false;
-    await this.ctx.storage.put('ai', change(ai));
-    return true;
+    if (!ai) return null;
+    const next = change(ai);
+    await this.ctx.storage.put('ai', next);
+    return next;
   }
 
   async alarm() {
@@ -247,6 +314,10 @@ export class Room extends DurableObject {
       if (ws !== except && ws.deserializeAttachment()?.who) send(ws, text);
     }
   }
+}
+
+function logError(event, err) {
+  console.log(JSON.stringify({ event, error: String(err?.message || err).slice(0, 200) }));
 }
 
 function send(ws, value) {

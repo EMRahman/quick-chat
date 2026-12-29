@@ -9,6 +9,10 @@
 import { clean } from './rules.js';
 
 export const LABEL_MODEL = '@cf/cloudflare/clef-flash';
+// Neurons per million tokens, for clef-flash and gemma-4-26b-a4b-it. Used when a
+// reply doesn't give its own cost: https://developers.cloudflare.com/workers-ai/platform/pricing/
+export const LABEL_RATES = { in: 3455, out: 0 };
+export const SUMMARY_RATES = { in: 9091, out: 27273 };
 export const DEFAULT_KIND = 'summary';
 const SURE = 0.6;
 const MAX_CHAT = 20000; // characters of chat sent to a model
@@ -202,6 +206,19 @@ function titleFor(kind, items, unit) {
   }
   if (kind === 'actions') return items.length === 1 ? '1 action' : items.length ? `${items.length} actions` : 'No actions yet';
   return 'Summary';
+}
+
+/*
+ * What a call cost, in neurons. Gemma's replies say. Clef's give only token
+ * counts, under other names, so those are priced here. With neither, assume a
+ * dear call: about four characters a token, and the longest reply allowed.
+ */
+export function neuronCost(rates, request, raw) {
+  const u = raw?.usage || raw?.result?.usage;
+  if (Number.isFinite(u?.neurons)) return u.neurons;
+  const tokensIn = u?.prompt_tokens ?? u?.input_tokens ?? JSON.stringify(request).length / 4;
+  const tokensOut = u?.completion_tokens ?? u?.output_tokens ?? request.max_tokens ?? 0;
+  return (tokensIn * rates.in + tokensOut * rates.out) / 1e6;
 }
 
 /* Cloudflare's error when the account's free neurons for the day are gone. */

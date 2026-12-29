@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isQuotaError, labelFor, readLabel, readSummary, summaryRequest, transcript } from '../src/summary.js';
+import { isQuotaError, labelFor, neuronCost, readLabel, readSummary, summaryRequest, transcript } from '../src/summary.js';
 
 const reply = (o) => ({ choices: [{ message: { content: typeof o === 'string' ? o : JSON.stringify(o) } }] });
 
@@ -69,4 +69,13 @@ test('the title only uses a word that fits the whole order', () => {
   assert.equal(title('drinks', 'Tea', 'Latte'), '2 drinks');
   assert.equal(title('drinks', 'Tea'), '1 drink');
   assert.equal(title('wraps and soup', 'Soup'), '1 item');
+});
+
+test('a call costs what Cloudflare says, or is priced from tokens, or guessed high', () => {
+  const rates = { in: 9000, out: 27000 };
+  const request = { messages: 'x'.repeat(4000), max_tokens: 1200 };
+  assert.equal(neuronCost(rates, request, { usage: { prompt_tokens: 1000, completion_tokens: 100, neurons: 7.5 } }), 7.5);
+  assert.equal(neuronCost(rates, request, { usage: { prompt_tokens: 1000, completion_tokens: 100 } }), 11.7);
+  assert.equal(neuronCost({ in: 3000, out: 0 }, request, { usage: { input_tokens: 1000, output_tokens: 9 } }), 3);
+  assert.ok(neuronCost(rates, request) > 41);
 });

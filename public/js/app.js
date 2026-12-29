@@ -33,7 +33,7 @@ else gone(false);
 function startPage() {
   show('start');
   $('is-owner').hidden = !store.get('site-key');
-  showRoomsLeft();
+  showLeft();
   if (matchMedia('(hover: hover)').matches) $('topic').focus();
   $('open-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -62,17 +62,20 @@ function startPage() {
     $('open').disabled = false;
   });
   // Coming back with the Back button restores the page as it was left.
-  addEventListener('pageshow', (e) => { $('open').disabled = false; if (e.persisted) showRoomsLeft(); });
+  addEventListener('pageshow', (e) => { $('open').disabled = false; if (e.persisted) showLeft(); });
 }
 
 /* Only information: if it cannot be fetched, opening a room still works. */
-async function showRoomsLeft() {
+async function showLeft() {
   try {
-    const { left, limit } = await (await fetch('/api/rooms')).json();
+    const { left, limit, neurons } = await (await fetch('/api/rooms')).json();
     if (!Number.isInteger(left)) return;
     $('rooms-left').textContent = left
       ? `${left} of ${limit} public rooms left today`
       : `No public rooms left today. New ones open at ${resetTime()}.`;
+    $('neurons-left').textContent = neurons.left
+      ? `${count(neurons.left)} of ${count(neurons.limit)} AI neurons left today for summaries`
+      : `No AI neurons left today, so no new summaries until ${resetTime()}.`;
   } catch { /* fine */ }
 }
 
@@ -100,6 +103,8 @@ function ownerPage() {
     }
   });
 }
+
+function count(n) { return n.toLocaleString(); }
 
 /* Daily limits reset at midnight UTC; say when that is here. */
 function resetTime() {
@@ -141,7 +146,7 @@ function startRoom(code) {
   store.set('room:' + code, seat);
 
   let ws, over = false, welcomed = false, tries = 0, alive = 0;
-  let me = '', owner = false, here = 1, endsAt = 0, label = 'Summarize', summary = null, hidden = false, working = false;
+  let me = '', owner = false, here = 1, endsAt = 0, label = 'Summarize', summary = null, neurons = null, hidden = false, working = false;
   let messages = [];
   const waiting = new Map(); // cid → a message of ours the room has not confirmed
   const typists = new Map(); // who → { name, timer }
@@ -206,7 +211,7 @@ function startRoom(code) {
     if (m.t === 'welcome') {
       welcomed = true;
       tries = 0;
-      me = m.me; owner = m.owner; here = m.here; label = m.label; summary = m.summary; messages = m.messages;
+      me = m.me; owner = m.owner; here = m.here; label = m.label; summary = m.summary; neurons = m.neurons; messages = m.messages;
       endsAt = Date.now() + m.left;
       $('room-name').textContent = m.topic || 'QuickChat room';
       document.title = (m.topic || 'Room') + ' · QuickChat';
@@ -232,6 +237,8 @@ function startRoom(code) {
       label = m.label; drawActions();
     } else if (m.t === 'working') {
       working = m.on; drawActions();
+    } else if (m.t === 'neurons') {
+      neurons = m.neurons; drawActions();
     } else if (m.t === 'summary') {
       summary = m.summary; hidden = false; notice(''); drawSummary(); drawActions();
     } else if (m.t === 'notice') {
@@ -246,7 +253,7 @@ function startRoom(code) {
         fast: 'That was too fast, so it was not sent. Try again.',
         long: 'This room is full. Open a new one to keep going.',
         wait: 'One moment, then try again.',
-        cap: 'This room has used all its summaries.',
+        cap: "This chat has used all its neurons, so it can't make new summaries.",
         quota: `Today's free summaries are used up. They're back at ${resetTime()}.`,
         failed: "Couldn't summarize just now. Try again."
       }[m.kind] || '');
@@ -331,6 +338,9 @@ function startRoom(code) {
 
   const fresh = () => (summary ? Math.max(0, messages.length - summary.seen) : 0);
 
+  /* With no neurons for a new summary, a hidden one is simply shown again. */
+  const canReopen = () => !!summary && hidden && !working && (neurons?.left === 0 || neurons?.today === 0);
+
   function drawActions() {
     const asking = !$('ask-form').hidden;
     const ready = messages.length > 0;
@@ -340,8 +350,22 @@ function startRoom(code) {
     const upToDate = summary && !hidden && !summary.question && fresh() === 0 && !working;
     const b = $('summarize');
     b.hidden = !!upToDate;
-    b.textContent = !ready ? 'Summarize after the first message' : working ? 'Summarizing…' : summary && !hidden && !summary.question ? 'Update' : label;
-    b.disabled = $('other').disabled = !ready || working || !connected;
+    const spent = neurons?.left === 0; // today's can come back, but a chat's own cannot
+    b.textContent = !ready ? 'Summarize after the first message' : working ? 'Summarizing…' : canReopen() ? 'Show summary' : spent ? 'No summaries left' : summary && !hidden && !summary.question ? 'Update' : label;
+    $('other').disabled = !ready || working || !connected || spent;
+    b.disabled = $('other').disabled && !canReopen();
+    drawNeurons();
+  }
+
+  function drawNeurons() {
+    $('neurons').hidden = !owner || !neurons;
+    if (!neurons) return;
+    const { left, limit, today } = neurons;
+    $('neurons').textContent =
+      !left ? `This chat has used all ${count(limit)} of its neurons`
+      : today === 0 ? `No neurons left today. They're back at ${resetTime()}.`
+      : today !== null && today < left ? `${count(today)} neurons left today, shared by all chats`
+      : `${count(left)} of ${count(limit)} neurons left for this chat's summaries`;
   }
 
   function drawFresh() {
@@ -430,7 +454,13 @@ function startRoom(code) {
     push({ t: 'typing', name: name || $('who').value.trim() });
   });
 
-  $('summarize').addEventListener('click', () => { notice(''); push({ t: 'summarize' }); });
+  $('summarize').addEventListener('click', () => {
+    notice('');
+    if (!canReopen()) return push({ t: 'summarize' });
+    hidden = false;
+    drawSummary();
+    drawActions();
+  });
   const asking = (yes) => { $('ask-form').hidden = !yes; drawActions(); if (yes) $('ask').focus(); };
   $('other').addEventListener('click', () => asking(true));
   $('ask-cancel').addEventListener('click', () => asking(false));

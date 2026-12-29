@@ -10,7 +10,6 @@ export const MAX_QUESTION = 120;
 export const MAX_FRAME = 60000; // the longest message, even if JSON escapes much of it
 export const MAX_MESSAGES = 1000;
 export const MAX_SOCKETS = 60;
-export const MAX_AI_CALLS = 60; // per room, labels and summaries together
 export const SUMMARY_GAP_MS = 4000;
 
 /* Close codes the page understands. */
@@ -112,6 +111,28 @@ export function roomsLeft(ledger, now, limits) {
 }
 
 /*
+ * Neurons, Cloudflare's unit of AI use. The day's ledger is { day, used, outAt }.
+ * outAt is when Cloudflare last said the allowance was gone, which can be before
+ * our own count gets there if other apps share the account. That is believed for
+ * an hour, not all day, in case it came from just before the midnight reset.
+ */
+const OUT_MS = 60 * 60 * 1000;
+
+export function spendNeurons(ledger, now, spent, out = false) {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const l = ledger && ledger.day === day ? ledger : { day, used: 0, outAt: 0 };
+  return { day, used: l.used + spent, outAt: out ? now : l.outAt };
+}
+
+/* Whole neurons left, so that "0 left" on the page always means no more. */
+export const neuronsLeft = (used, limit) => Math.max(0, Math.floor(limit - (used || 0)));
+
+export function neuronsLeftToday(ledger, now, limit) {
+  const l = spendNeurons(ledger, now, 0);
+  return l.outAt && now - l.outAt < OUT_MS ? 0 : neuronsLeft(l.used, limit);
+}
+
+/*
  * The site owner's key skips the room limits. A key under 16 characters could
  * be guessed, so it counts as not set. Compared without leaking, through
  * timing, how much of it matched.
@@ -127,5 +148,10 @@ export function ownerKeyMatches(offered, configured) {
 
 export function limitsFrom(env) {
   const num = (v, d) => (/^\d+$/.test(String(v ?? '')) ? Number(v) : d);
-  return { daily: num(env.DAILY_ROOM_LIMIT, 10), hourly: num(env.HOURLY_ROOMS_PER_NETWORK, 5) };
+  return {
+    daily: num(env.DAILY_ROOM_LIMIT, 10),
+    hourly: num(env.HOURLY_ROOMS_PER_NETWORK, 5),
+    neurons: num(env.DAILY_NEURONS, 10000),
+    roomNeurons: num(env.ROOM_NEURONS, 1000)
+  };
 }

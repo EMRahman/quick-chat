@@ -25,6 +25,7 @@
     <button class="main" id="open">Open a room</button>
     <p id="open-error" class="error" role="alert"></p>
     <p id="rooms-left" class="soft" role="status"></p>
+    <p id="neurons-left" class="soft" role="status"></p>
     <p id="is-owner" class="soft" hidden>You're the owner, so there's no room limit. <a href="/owner">Change</a></p>
   </form>
   <div class="small">
@@ -62,6 +63,7 @@
   <footer>
     <p id="notice" class="error" role="alert"></p>
     <div id="actions" hidden><button id="summarize" class="main">Summarize</button><button id="other" class="outline">Something else</button></div>
+    <p id="neurons" class="soft" hidden></p>
     <form id="ask-form" hidden>
       <label for="ask">What should the summary tell you?</label>
       <input id="ask" maxlength="120" autocomplete="off" placeholder="Who needs milk?" enterkeyhint="go">

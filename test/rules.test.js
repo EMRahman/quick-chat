@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimRoom, clean, cleanText, freshBucket, isCode, labelDue, limitsFrom, newCode, ownerKeyMatches, roomPath, roomsLeft, slug, takeToken } from '../src/rules.js';
+import { claimRoom, clean, cleanText, freshBucket, isCode, labelDue, limitsFrom, neuronsLeft, neuronsLeftToday, newCode, ownerKeyMatches, roomPath, roomsLeft, slug, spendNeurons, takeToken } from '../src/rules.js';
 
 test('codes are valid, and paths keep the code last', () => {
   for (let i = 0; i < 200; i++) assert.ok(isCode(newCode()));
@@ -39,7 +39,8 @@ test('rooms are limited per day and per network, and reset', () => {
     l = r.ledger;
   }
   assert.ok(claimRoom(l, noon + 864e5, 'a', limits).ok);
-  assert.deepEqual(limitsFrom({ DAILY_ROOM_LIMIT: 'lots' }), { daily: 10, hourly: 5 });
+  const { daily, hourly, neurons, roomNeurons } = limitsFrom({ DAILY_ROOM_LIMIT: 'lots', ROOM_NEURONS: '250' });
+  assert.deepEqual([daily, hourly, neurons, roomNeurons], [10, 5, 10000, 250]);
   assert.equal(limitsFrom({ DAILY_ROOM_LIMIT: '0' }).daily, 0);
 });
 
@@ -62,4 +63,20 @@ test('rooms left counts down, never below zero, and resets at midnight UTC', () 
 test('a pasted message keeps its lines but not control characters', () => {
   assert.equal(cleanText('\r\n One  \r\n\r\n\r\n\r\n  - two\u202e\u0007\n', 100), 'One\n\n  - two');
   assert.equal([...cleanText('x'.repeat(9000), 8000)].length, 8000);
+});
+
+test('neurons add up over the day, never go below zero, and reset at midnight UTC', () => {
+  const now = Date.UTC(2026, 11, 29, 23, 59);
+  let l = spendNeurons(undefined, now, 4.4);
+  l = spendNeurons(l, now, 4.4);
+  assert.equal(neuronsLeftToday(l, now, 100), 91);
+  assert.equal(neuronsLeftToday(spendNeurons(l, now, 500), now, 100), 0);
+  assert.equal(neuronsLeftToday(l, now + 120000, 100), 100);
+  assert.deepEqual([undefined, 99.5, 120].map((used) => neuronsLeft(used, 100)), [100, 0, 0]);
+});
+
+test("Cloudflare saying there are none left is believed for an hour", () => {
+  const now = Date.UTC(2026, 11, 29, 9);
+  const l = spendNeurons(spendNeurons(undefined, now, 10, true), now + 1000, 0);
+  assert.deepEqual([0, 59, 61].map((min) => neuronsLeftToday(l, now + min * 60000, 100)), [0, 0, 90]);
 });

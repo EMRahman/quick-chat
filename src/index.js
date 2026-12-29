@@ -2,7 +2,8 @@
  * QuickChat: the Worker in front of the rooms.
  *
  *   POST /api/rooms              { topic, siteKey? } → { path, code, ownerKey }
- *   GET  /api/rooms              { left, limit }: public rooms left today
+ *   GET  /api/rooms              { left, limit, neurons: { left, limit } }: public rooms
+ *                                and AI neurons left today
  *   POST /api/owner              { siteKey } → 204 if it is the site owner's key
  *   GET  /api/rooms/:code/ws     WebSocket into that room
  *

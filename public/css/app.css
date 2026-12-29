@@ -26,8 +26,9 @@ button:disabled{opacity:.6;cursor:default}
 .stop-text{color:var(--stop)}
 .row{display:flex;gap:8px}
 .error{color:var(--stop);font-weight:600;font-size:16px}
-.error:empty,#rooms-left:empty{display:none}
-#rooms-left,#is-owner{font-size:16px}
+.error:empty,#rooms-left:empty,#neurons-left:empty{display:none}
+#rooms-left,#neurons-left,#is-owner{font-size:16px}
+#rooms-left+#neurons-left{margin-top:-12px}
 
 .plain{min-height:100dvh;max-width:480px;margin:auto;padding:32px 24px calc(32px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
 .plain h1{font-size:38px;line-height:1.1;letter-spacing:-.015em}
@@ -92,6 +93,7 @@ header button{font-size:16px;min-height:44px;padding:0 14px;border-radius:12px;f
 footer{padding:10px 12px calc(14px + env(safe-area-inset-bottom));display:grid;gap:8px;border-top:1px solid var(--line)}
 #actions{display:flex;gap:8px}
 #actions button{flex:1 1 0;padding:0 8px}
+#neurons{font-size:15px;text-align:center}
 #ask-form{background:var(--panel);border-radius:16px;padding:12px;display:grid;gap:8px}
 #ask-form label{font-size:17px;font-weight:700}
 #ask-form .main{flex:1}

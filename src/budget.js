@@ -1,16 +1,31 @@
 /*
- * budget.js: one Durable Object that counts new rooms, so strangers cannot
- * use up the account's free allowance. It stores today's total and this hour's
- * count per network. Networks are hashed with a random salt that is replaced
+ * budget.js: one Durable Object that counts new rooms and the neurons every room
+ * spends, so strangers cannot use up the account's free allowance. It stores
+ * today's totals and this hour's rooms per network. Networks are hashed with a random salt that is replaced
  * daily, so an IP address cannot be worked back out of the record.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { claimRoom, limitsFrom, roomsLeft } from './rules.js';
+import { claimRoom, limitsFrom, neuronsLeftToday, roomsLeft, spendNeurons } from './rules.js';
 
 export class Budget extends DurableObject {
   async left() {
     const limits = limitsFrom(this.env);
-    return { left: roomsLeft(await this.ctx.storage.get('ledger'), Date.now(), limits), limit: limits.daily };
+    return {
+      left: roomsLeft(await this.ctx.storage.get('ledger'), Date.now(), limits),
+      limit: limits.daily,
+      neurons: { left: await this.neurons(), limit: limits.neurons }
+    };
+  }
+
+  /* Neurons left today, for all rooms together. */
+  async neurons() {
+    return neuronsLeftToday(await this.ctx.storage.get('neurons'), Date.now(), limitsFrom(this.env).neurons);
+  }
+
+  /* Count what a room spent. `out` means Cloudflare said there are none left. */
+  async spend(spent, out) {
+    await this.ctx.storage.put('neurons', spendNeurons(await this.ctx.storage.get('neurons'), Date.now(), spent, out));
+    return this.neurons();
   }
 
   async claim(ip) {
