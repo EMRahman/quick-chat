@@ -1,0 +1,16 @@
+{
+  "name": "quick-chat",
+  "version": "1.0.0",
+  "description": "Quick chat rooms for things like coffee orders: share a link, chat, tap Summarize. No sign-up, deleted after 24 hours. Built on Cloudflare Workers AI.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test test/*.test.js",
+    "test:room": "node scripts/room-check.js",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.169.0"
+  }
+}

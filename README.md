@@ -1,0 +1,64 @@
+# QuickChat
+
+<p align="center">
+  <img src="docs/splash.png" alt="QuickChat: open a room, share the link, tap Summarize. A phone shows a coffee-order chat summarized as four drinks." width="100%">
+</p>
+
+**Try it:** <https://quick-chat.ehsanr-web.workers.dev> (the demo allows 10 new rooms a day)
+
+A temporary group chat you open with a link. No accounts. Rooms are deleted after 24 hours, or sooner if the person who opened one ends it. Cloudflare Workers AI summarizes the chat when someone asks.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://localhost:8787
+npm test           # rules and summary parsing
+npm run test:room  # a real three-person room; needs `npm run dev` running
+```
+
+Local development needs `wrangler login`, because Workers AI has no local version. It uses your real daily allowance.
+
+`npm run deploy` puts it on `quick-chat.<your-subdomain>.workers.dev`.
+
+## How it works
+
+| Part | Job |
+|---|---|
+| `public/` | The page. Plain HTML, CSS and JavaScript, no build step. |
+| `src/index.js` | Opens rooms and connects people to them. |
+| `src/room.js` | One Durable Object per room: messages, typing, summaries, deletion. |
+| `src/budget.js` | Limits how many new rooms can be opened. |
+| `src/summary.js` | Prompts, and the parsing of what the models send back. |
+
+**The summary button.** Clef Flash reads the chat after three messages, then every four, and picks one of four labels: Round up, Count votes, List actions or Summarize. If it is unsure, the button says Summarize. "Something else" lets anyone type their own question.
+
+**Summaries.** Gemma 4 26B writes them, and the code does the counting. A summary is reused until the chat changes.
+
+## Settings (`vars` in `wrangler.jsonc`)
+
+| Name | Default | |
+|---|---|---|
+| `DAILY_ROOM_LIMIT` | 10 | New rooms a day, for everyone together |
+| `HOURLY_ROOMS_PER_NETWORK` | 5 | New rooms an hour from one network |
+| `SUMMARY_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Must accept chat messages |
+
+A room holds 60 people and 1,000 messages, and can make 60 AI calls.
+
+### Your own rooms
+
+The limits don't apply to whoever has the owner key, and their rooms don't count towards the public total. After the first deploy, make a key and copy it to the clipboard (macOS):
+
+```bash
+openssl rand -hex 24 | tee >(pbcopy) | npx wrangler secret put OWNER_KEY
+```
+
+Then paste it at `/owner` on each device you use. The key stays in that browser. Run the command again to replace it everywhere.
+
+## Privacy
+
+This is not end-to-end encrypted. The server stores messages while the room is open and sends them to Workers AI for labels and summaries. Anyone with the link can read the room. The app's logs hold counts and errors, not chat text.
+
+## Credits
+
+[Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) (SIL Open Font License, in `public/fonts/`) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT).

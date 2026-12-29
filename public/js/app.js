@@ -1,0 +1,419 @@
+/*
+ * app.js: the whole page. Four views (start, room, gone, owner) and one WebSocket.
+ * Everything that came from another person is written with textContent.
+ */
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+/* Storage can be missing or full; the chat must work without it. */
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('qc:' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('qc:' + k, JSON.stringify(v)); } catch { /* fine */ } },
+  drop(k) { try { localStorage.removeItem('qc:' + k); } catch { /* fine */ } }
+};
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''));
+
+const show = (view) => ['start', 'room', 'gone', 'owner'].forEach((v) => { $(v).hidden = v !== view; });
+
+const code = (location.pathname.match(/^\/(?:[a-z0-9-]+-)?([2-9a-hjkmnp-z]{8})$/) || [])[1];
+forgetOldRooms();
+if (code) startRoom(code);
+else if (location.pathname === '/') startPage();
+else if (location.pathname === '/owner') ownerPage();
+else gone(false);
+
+/* ---------- start ---------- */
+
+function startPage() {
+  show('start');
+  $('is-owner').hidden = !store.get('site-key');
+  if (matchMedia('(hover: hover)').matches) $('topic').focus();
+  $('open-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('open').disabled = true;
+    $('open-error').textContent = '';
+    try {
+      const res = await fetch('/api/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: $('topic').value, siteKey: store.get('site-key') || undefined })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        store.set('room:' + data.code, { token: newId(), ownerKey: data.ownerKey, at: Date.now() });
+        location.assign(data.path);
+        return;
+      }
+      $('open-error').textContent =
+        data.error === 'day' ? `Today's rooms are all taken. New ones open at ${resetTime()}.`
+        : data.error === 'network' ? 'Too many rooms opened from your network. Try again in an hour.'
+        : data.error === 'key' ? 'Your owner key no longer works. Choose Change to fix it.'
+        : "Couldn't open a room. Try again.";
+    } catch {
+      $('open-error').textContent = "Couldn't reach QuickChat. Check your connection and try again.";
+    }
+    $('open').disabled = false;
+  });
+  // Coming back with the Back button restores the page as it was left.
+  addEventListener('pageshow', () => { $('open').disabled = false; });
+}
+
+/* ---------- owner: keeps the site owner's key on this device ---------- */
+
+function ownerPage() {
+  show('owner');
+  $('owner-forget').hidden = !store.get('site-key');
+  $('owner-forget').addEventListener('click', () => { store.drop('site-key'); location.assign('/'); });
+  $('owner-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const siteKey = $('site-key').value.trim();
+    if (!siteKey) return $('site-key').focus();
+    $('owner-error').textContent = '';
+    try {
+      const res = await fetch('/api/owner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ siteKey })
+      });
+      if (res.ok) { store.set('site-key', siteKey); location.assign('/'); return; }
+      $('owner-error').textContent = "That key isn't right.";
+    } catch {
+      $('owner-error').textContent = "Couldn't reach QuickChat. Check your connection and try again.";
+    }
+  });
+}
+
+/* Daily limits reset at midnight UTC; say when that is here. */
+function resetTime() {
+  const d = new Date();
+  d.setUTCHours(24, 0, 0, 0);
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function forgetOldRooms() {
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith('qc:room:') && !(Date.now() - (store.get(k.slice(3))?.at || 0) < 2 * 864e5)) localStorage.removeItem(k);
+    }
+  } catch { /* fine */ }
+}
+
+function gone(ended) {
+  $('gone-title').textContent = ended ? 'This room has ended' : 'No room here';
+  $('gone-text').textContent = ended
+    ? 'The messages and summary have been deleted, and the link no longer works.'
+    : 'It may have ended, or the link may be mistyped. Rooms are deleted after 24 hours.';
+  document.title = 'QuickChat';
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  show('gone');
+}
+
+/* ---------- room ---------- */
+
+function startRoom(code) {
+  const link = location.origin + location.pathname;
+  const seat = store.get('room:' + code) || { token: newId(), at: Date.now() };
+  store.set('room:' + code, seat);
+
+  let ws, over = false, welcomed = false, tries = 0, alive = 0;
+  let me = '', here = 1, endsAt = 0, label = 'Summarize', summary = null, hidden = false, working = false;
+  let messages = [];
+  const waiting = new Map(); // cid → a message of ours the room has not confirmed
+  const typists = new Map(); // who → { name, timer }
+  let name = store.get('name') || '';
+
+  document.querySelectorAll('.qr').forEach((box) => box.append(drawQr(link)));
+  document.querySelector('.address').textContent = link.replace(/^https?:\/\//, '');
+  connect();
+  setInterval(status, 60000);
+
+  /* ----- connection ----- */
+
+  function connect() {
+    ws = new WebSocket(location.origin.replace(/^http/, 'ws') + `/api/rooms/${code}/ws`);
+    const mine = ws;
+    ws.onopen = () => push({ t: 'join', token: seat.token, ownerKey: seat.ownerKey });
+    ws.onmessage = (e) => {
+      alive = Date.now();
+      if (e.data !== 'pong') hear(JSON.parse(e.data));
+    };
+    ws.onclose = (e) => {
+      if (mine !== ws || over) return;
+      if (e.code === 4404 || e.code === 4410) {
+        over = true;
+        store.drop('room:' + code);
+        return gone(e.code === 4410 || welcomed);
+      }
+      online(false);
+      setTimeout(connect, e.code === 4429 ? 15000 : Math.min(10000, 500 * 2 ** tries++));
+    };
+  }
+
+  /* Phones drop sockets silently in the background: check, and check on return. */
+  setInterval(() => {
+    if (over || ws.readyState !== 1) return;
+    if (alive && Date.now() - alive > 75000) return ws.close();
+    ws.send('ping');
+  }, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || over || ws.readyState !== 1) return;
+    const asked = Date.now();
+    ws.send('ping');
+    setTimeout(() => { if (alive < asked && ws.readyState === 1) ws.close(); }, 4000);
+  });
+
+  function push(value) {
+    if (ws.readyState !== 1) return false;
+    ws.send(JSON.stringify(value));
+    return true;
+  }
+
+  let connected = false;
+  function online(yes) {
+    connected = yes;
+    if (!yes) { working = false; typists.clear(); drawTyping(); }
+    status();
+    drawActions();
+  }
+
+  function hear(m) {
+    if (m.t === 'welcome') {
+      welcomed = true;
+      tries = 0;
+      me = m.me; here = m.here; label = m.label; summary = m.summary; messages = m.messages;
+      endsAt = Date.now() + m.left;
+      $('room-name').textContent = m.topic || 'QuickChat room';
+      document.title = (m.topic || 'Room') + ' · QuickChat';
+      $('end').hidden = !m.owner;
+      for (const x of messages) waiting.delete(x.cid);
+      for (const [cid, x] of waiting) push({ t: 'say', cid, name: x.name, text: x.text });
+      show('room');
+      online(true);
+      drawAll();
+      drawSummary();
+    } else if (m.t === 'msg') {
+      waiting.delete(m.m.cid);
+      if (!messages.some((x) => x.id === m.m.id)) messages.push(m.m);
+      stopTyping(m.m.who);
+      drawAll();
+    } else if (m.t === 'typing') {
+      stopTyping(m.who, true);
+      typists.set(m.who, { name: m.name || 'Someone', timer: setTimeout(() => stopTyping(m.who), 4500) });
+      drawTyping();
+    } else if (m.t === 'here') {
+      here = m.n; status();
+    } else if (m.t === 'label') {
+      label = m.label; drawActions();
+    } else if (m.t === 'working') {
+      working = m.on; drawActions();
+    } else if (m.t === 'summary') {
+      summary = m.summary; hidden = false; notice(''); drawSummary(); drawActions();
+    } else if (m.t === 'notice') {
+      if (m.cid && waiting.has(m.cid)) {
+        // Not accepted: hand the words back rather than lose them.
+        const lost = waiting.get(m.cid);
+        waiting.delete(m.cid);
+        if (!$('msg').value) $('msg').value = lost.text;
+        drawAll();
+      }
+      notice({
+        fast: 'That was too fast, so it was not sent. Try again.',
+        long: 'This room is full. Open a new one to keep going.',
+        wait: 'One moment, then try again.',
+        cap: 'This room has used all its summaries.',
+        quota: `Today's free summaries are used up. They're back at ${resetTime()}.`,
+        failed: "Couldn't summarize just now. Try again."
+      }[m.kind] || '');
+    }
+  }
+
+  /* ----- drawing ----- */
+
+  function status() {
+    if (!welcomed) return;
+    if (!connected) { $('status').textContent = 'Reconnecting…'; return; }
+    const min = Math.max(1, Math.ceil((endsAt - Date.now()) / 60000));
+    const left = min > 90 ? `${Math.round(min / 60)} hours left` : min === 1 ? '1 minute left' : `${min} minutes left`;
+    $('status').textContent = `${here > 1 ? here + ' people here' : 'Just you'}, ${left}`;
+  }
+
+  let noticeTimer;
+  function notice(text) {
+    clearTimeout(noticeTimer);
+    $('notice').textContent = text;
+    if (text) noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, 8000);
+  }
+
+  function drawAll() {
+    const all = [...messages, ...[...waiting].map(([cid, x]) => ({ ...x, cid, who: me, wait: true }))];
+    const log = $('log');
+    // Rows already drawn stay put, so a screen reader hears only what is new.
+    const old = new Map([...log.children].map((r) => [r.dataset.cid, r]));
+    let prev = null;
+    all.forEach((m, i) => {
+      const row = old.get(m.cid) || drawMessage(m);
+      old.delete(m.cid);
+      row.className = 'msg' + (m.who === me ? ' mine' : '') + (m.wait ? ' wait' : '') +
+        (prev && prev.who === m.who && prev.name === m.name ? ' same' : '');
+      if (log.children[i] !== row) log.insertBefore(row, log.children[i] || null);
+      prev = m;
+    });
+    old.forEach((r) => r.remove());
+    $('invite').hidden = all.length > 0;
+    $('scroll').hidden = all.length === 0;
+    $('who-row').hidden = !!name;
+    drawActions();
+    drawFresh();
+  }
+
+  function drawMessage(m) {
+    const row = el('div', 'msg');
+    row.dataset.cid = m.cid;
+    const text = el('span', 'text');
+    // Web addresses become links; everything else stays plain text.
+    for (const part of m.text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])/)) {
+      if (/^https?:\/\//.test(part)) {
+        const a = el('a', '', part);
+        a.href = part; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        text.append(a);
+      } else if (part) text.append(part);
+    }
+    row.append(el('span', 'name', m.name), text);
+    return row;
+  }
+
+  function stopTyping(who, quiet) {
+    clearTimeout(typists.get(who)?.timer);
+    typists.delete(who);
+    if (!quiet) drawTyping();
+  }
+  function drawTyping() {
+    const n = [...typists.values()].map((t) => t.name);
+    $('typing').classList.toggle('on', n.length > 0);
+    $('typing').querySelector('span').textContent =
+      !n.length ? '' : n.length === 1 ? `${n[0]} is typing` : n.length === 2 ? `${n[0]} and ${n[1]} are typing` : `${n.length} people are typing`;
+  }
+
+  const fresh = () => (summary ? Math.max(0, messages.length - summary.seen) : 0);
+
+  function drawActions() {
+    const asking = !$('ask-form').hidden;
+    $('actions').hidden = asking || messages.length < 3;
+    const upToDate = summary && !hidden && !summary.question && fresh() === 0 && !working;
+    const b = $('summarize');
+    b.hidden = !!upToDate;
+    b.textContent = working ? 'Summarizing…' : summary && !hidden && !summary.question ? 'Update' : label;
+    b.disabled = $('other').disabled = working || !connected;
+  }
+
+  function drawFresh() {
+    if (summary) $('sum-fresh').textContent = fresh() ? `${fresh()} new since` : 'Up to date';
+  }
+
+  function drawSummary() {
+    $('summary').hidden = !summary || hidden;
+    if (!summary) return;
+    $('sum-title').textContent = summary.title;
+    const body = $('sum-body');
+    body.replaceChildren();
+    if (summary.answer) body.append(el('p', '', summary.answer));
+    for (const it of summary.items || []) {
+      const row = el('div', 'item');
+      if (it.n !== null) row.append(el('b', '', String(it.n)));
+      const p = el('p');
+      p.append(it.n !== null || it.who ? el('b', '', it.what) : it.what);
+      if (it.who) p.append(el('small', '', it.who));
+      row.append(p);
+      body.append(row);
+    }
+    $('sum-copy').hidden = !summary.answer && !summary.items?.length;
+    drawFresh();
+  }
+
+  function drawQr(text) {
+    const qr = window.qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    let d = '';
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${n} ${n}`);
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'QR code for this room');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+    return svg;
+  }
+
+  /* ----- doing things ----- */
+
+  $('say-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('msg').value.trim();
+    const typed = name || $('who').value.trim();
+    if (!text) return typed ? $('msg').focus() : undefined;
+    if (!typed) return $('who').focus();
+    if (!name) { name = typed; store.set('name', name); }
+    const cid = newId();
+    waiting.set(cid, { name, text });
+    push({ t: 'say', cid, name, text }); // if offline, it goes on reconnecting
+    $('msg').value = '';
+    lastTyped = 0;
+    $('scroll').scrollTop = 0;
+    drawAll();
+    $('msg').focus();
+  });
+
+  let lastTyped = 0;
+  $('msg').addEventListener('input', () => {
+    if (!$('msg').value || Date.now() - lastTyped < 2500) return;
+    lastTyped = Date.now();
+    push({ t: 'typing', name: name || $('who').value.trim() });
+  });
+
+  $('summarize').addEventListener('click', () => { notice(''); push({ t: 'summarize' }); });
+  const asking = (yes) => { $('ask-form').hidden = !yes; drawActions(); if (yes) $('ask').focus(); };
+  $('other').addEventListener('click', () => asking(true));
+  $('ask-cancel').addEventListener('click', () => asking(false));
+  $('ask-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const question = $('ask').value.trim();
+    if (!question) return $('ask').focus();
+    notice('');
+    if (push({ t: 'summarize', question })) { $('ask').value = ''; asking(false); }
+  });
+
+  $('sum-hide').addEventListener('click', () => { hidden = true; drawSummary(); drawActions(); });
+  $('sum-copy').addEventListener('click', (e) => copy(e.currentTarget, [
+    summary.title,
+    ...(summary.answer ? [summary.answer] : summary.items.map((i) => (i.n !== null ? `${i.n} x ` : '- ') + i.what + (i.who ? `: ${i.who}` : '')))
+  ].join('\n')));
+
+  document.querySelectorAll('.copy-link').forEach((b) => b.addEventListener('click', () => copy(b, link)));
+  $('share').addEventListener('click', () => $('share-box').showModal());
+  if (navigator.share) {
+    $('send-link').hidden = false;
+    $('send-link').addEventListener('click', () => navigator.share({ title: $('room-name').textContent, url: link }).catch(() => {}));
+  }
+  $('end').addEventListener('click', () => $('end-box').showModal());
+  $('end-yes').addEventListener('click', () => {
+    if (push({ t: 'end' })) $('end-box').close();
+    else notice('Not connected. Try again in a moment.');
+  });
+
+  async function copy(button, text) {
+    const was = button.dataset.was || (button.dataset.was = button.textContent);
+    try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+    catch { button.textContent = "Couldn't copy"; }
+    setTimeout(() => { button.textContent = was; }, 1800);
+  }
+}

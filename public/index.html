@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QuickChat</title>
+<meta name="description" content="Open a chat room in one tap and share the link. No sign-up. Rooms last 24 hours.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfbf9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#171a18" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/atkinson-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css">
+<script src="/js/qrcode.js" defer></script>
+<script src="/js/app.js" type="module"></script>
+</head>
+<body>
+
+<main id="start" class="plain" hidden>
+  <p class="brand"><svg aria-hidden="true" viewBox="0 0 30 28"><path d="M8 1h14a7 7 0 0 1 7 7v6a7 7 0 0 1-7 7h-8l-7 6v-6a6 6 0 0 1-6-6V8a7 7 0 0 1 7-7z"/></svg>QuickChat</p>
+  <form id="open-form">
+    <h1>What's the chat about?</h1>
+    <label class="sr" for="topic">Room topic, optional</label>
+    <input id="topic" maxlength="60" autocomplete="off" placeholder="Coffee orders" enterkeyhint="go">
+    <button class="main" id="open">Open a room</button>
+    <p id="open-error" class="error" role="alert"></p>
+    <p id="is-owner" class="soft" hidden>You're the owner, so there's no room limit. <a href="/owner">Change</a></p>
+  </form>
+  <div class="small">
+    <p><strong>No sign-up. Rooms last 24 hours.</strong></p>
+    <p class="soft">Anyone with the link can join. Our server summarizes the chat, so it can read your messages. Don't share secrets here.</p>
+  </div>
+</main>
+
+<main id="room" hidden>
+  <header>
+    <div class="title"><h1 id="room-name"></h1><p id="status" class="soft" role="status"></p></div>
+    <button id="share" class="quiet">Share</button>
+    <button id="end" class="stop-text" hidden>End</button>
+  </header>
+
+  <section id="summary" aria-label="Summary" hidden>
+    <div class="sum-head"><h2 id="sum-title"></h2><span id="sum-fresh" class="soft"></span></div>
+    <div id="sum-body" aria-live="polite"></div>
+    <div class="links"><button id="sum-copy">Copy</button><button id="sum-hide">Hide</button></div>
+  </section>
+
+  <div id="invite" hidden>
+    <div class="qr"></div>
+    <div><h2>Scan to join</h2><p class="soft">or send people the link</p></div>
+    <button class="outline copy-link">Copy link</button>
+  </div>
+
+  <div id="scroll">
+    <div>
+      <div id="log" role="log" aria-label="Messages"></div>
+      <p id="typing" class="soft"><svg aria-hidden="true" viewBox="0 0 28 8"><circle cx="4" cy="4" r="3.5"/><circle cx="14" cy="4" r="3.5"/><circle cx="24" cy="4" r="3.5"/></svg><span></span></p>
+    </div>
+  </div>
+
+  <footer>
+    <p id="notice" class="error" role="alert"></p>
+    <div id="actions" hidden><button id="summarize" class="main">Summarize</button><button id="other" class="outline">Something else</button></div>
+    <form id="ask-form" hidden>
+      <label for="ask">What should the summary tell you?</label>
+      <input id="ask" maxlength="120" autocomplete="off" placeholder="Who needs milk?" enterkeyhint="go">
+      <div class="row"><button class="main">Ask</button><button type="button" id="ask-cancel" class="link">Cancel</button></div>
+    </form>
+    <form id="say-form">
+      <div id="who-row" hidden><label for="who">I'm</label><input id="who" maxlength="24" autocomplete="given-name" placeholder="your name" enterkeyhint="next"></div>
+      <div class="row"><label class="sr" for="msg">Message</label><input id="msg" maxlength="500" autocomplete="off" placeholder="Message" enterkeyhint="send"><button id="send" class="main" aria-label="Send"><svg aria-hidden="true" viewBox="0 0 22 22"><path d="M11 18V4M5 10l6-6 6 6"/></svg></button></div>
+    </form>
+  </footer>
+</main>
+
+<main id="owner" class="plain" hidden>
+  <form id="owner-form">
+    <h1>Owner key</h1>
+    <p class="soft">Lets this device open rooms without the daily limit.</p>
+    <label class="sr" for="site-key">Owner key</label>
+    <input id="site-key" type="password" autocomplete="off" maxlength="200" placeholder="Paste your key">
+    <button class="main">Save on this device</button>
+    <button type="button" id="owner-forget" class="quiet" hidden>Forget on this device</button>
+    <p id="owner-error" class="error" role="alert"></p>
+    <a href="/">Back</a>
+  </form>
+</main>
+
+<main id="gone" class="plain" hidden>
+  <div>
+    <h1 id="gone-title">This room has ended</h1>
+    <p id="gone-text" class="soft"></p>
+    <a class="main" href="/">Open a new room</a>
+  </div>
+</main>
+
+<dialog id="share-box" aria-labelledby="share-h">
+  <h2 id="share-h">Scan to join</h2>
+  <div class="qr"></div>
+  <p class="address soft"></p>
+  <button class="main copy-link">Copy link</button>
+  <button id="send-link" class="quiet" hidden>Send link</button>
+  <form method="dialog"><button class="quiet">Close</button></form>
+</dialog>
+
+<dialog id="end-box" aria-labelledby="end-h">
+  <h2 id="end-h">End this room?</h2>
+  <p>It closes for everyone, and the messages and summary are deleted. You can't undo this.</p>
+  <button id="end-yes" class="stop">End for everyone</button>
+  <form method="dialog"><button class="quiet">Keep chatting</button></form>
+</dialog>
+
+<noscript><p>QuickChat needs JavaScript to run.</p></noscript>
+</body>
+</html>

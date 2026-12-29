@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { claimRoom, clean, freshBucket, isCode, labelDue, limitsFrom, newCode, ownerKeyMatches, roomPath, slug, takeToken } from '../src/rules.js';
+
+test('codes are valid, and paths keep the code last', () => {
+  for (let i = 0; i < 200; i++) assert.ok(isCode(newCode()));
+  assert.ok(!isCode('abc') && !isCode('ABCDEFGH') && !isCode('abcdefg0'));
+  assert.equal(roomPath('Coffee orders', 'x7k2m9qp'), '/coffee-orders-x7k2m9qp');
+  assert.equal(roomPath('コーヒー', 'x7k2m9qp'), '/x7k2m9qp');
+  assert.equal(slug('  Où va-t-on déjeuner?! '), 'ou-va-t-on-dejeuner');
+});
+
+test('text is one line, trimmed, and cut without splitting an emoji', () => {
+  assert.equal(clean(' a\n\tb\u202e c ', 50), 'a b c');
+  assert.equal(clean('☕🍵🍵', 2), '☕🍵');
+  assert.equal(clean(42, 5), '');
+});
+
+test('frames are limited after a burst, and recover', () => {
+  let b = freshBucket(0);
+  for (let i = 0; i < 12; i++) b = takeToken(b, 0);
+  assert.equal(takeToken(b, 0), null);
+  assert.ok(takeToken(b, 1000));
+});
+
+test('the label is checked at 3 messages, then every 4', () => {
+  assert.deepEqual([1, 2, 3].map((n) => labelDue(n, 0)), [false, false, true]);
+  assert.deepEqual([4, 6, 7].map((n) => labelDue(n, 3)), [false, false, true]);
+});
+
+test('rooms are limited per day and per network, and reset', () => {
+  const limits = { daily: 3, hourly: 2 };
+  const noon = Date.UTC(2026, 11, 29, 12);
+  let l = null;
+  for (const [net, want] of [['a', undefined], ['a', undefined], ['a', 'network'], ['b', undefined], ['c', 'day']]) {
+    const r = claimRoom(l, noon, net, limits);
+    assert.equal(r.reason, want);
+    l = r.ledger;
+  }
+  assert.ok(claimRoom(l, noon + 864e5, 'a', limits).ok);
+  assert.deepEqual(limitsFrom({ DAILY_ROOM_LIMIT: 'lots' }), { daily: 10, hourly: 5 });
+  assert.equal(limitsFrom({ DAILY_ROOM_LIMIT: '0' }).daily, 0);
+});
+
+test('only the exact owner key works, and a short one never does', () => {
+  const key = 'a-test-key-of-24-letters';
+  assert.ok(ownerKeyMatches(key, key + '\n'));
+  for (const bad of [key + 'x', key.slice(1), '', undefined, 7]) assert.ok(!ownerKeyMatches(bad, key));
+  assert.ok(!ownerKeyMatches('short', 'short'));
+  assert.ok(!ownerKeyMatches(undefined, undefined));
+});
