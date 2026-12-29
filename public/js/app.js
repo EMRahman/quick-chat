@@ -338,6 +338,9 @@ function startRoom(code) {
 
   const fresh = () => (summary ? Math.max(0, messages.length - summary.seen) : 0);
 
+  /* With no neurons for a new summary, a hidden one is simply shown again. */
+  const canReopen = () => !!summary && hidden && !working && (neurons?.left === 0 || neurons?.today === 0);
+
   function drawActions() {
     const asking = !$('ask-form').hidden;
     const ready = messages.length > 0;
@@ -348,8 +351,9 @@ function startRoom(code) {
     const b = $('summarize');
     b.hidden = !!upToDate;
     const spent = neurons?.left === 0; // today's can come back, but a chat's own cannot
-    b.textContent = !ready ? 'Summarize after the first message' : working ? 'Summarizing…' : spent ? 'No summaries left' : summary && !hidden && !summary.question ? 'Update' : label;
-    b.disabled = $('other').disabled = !ready || working || !connected || spent;
+    b.textContent = !ready ? 'Summarize after the first message' : working ? 'Summarizing…' : canReopen() ? 'Show summary' : spent ? 'No summaries left' : summary && !hidden && !summary.question ? 'Update' : label;
+    $('other').disabled = !ready || working || !connected || spent;
+    b.disabled = $('other').disabled && !canReopen();
     drawNeurons();
   }
 
@@ -450,7 +454,13 @@ function startRoom(code) {
     push({ t: 'typing', name: name || $('who').value.trim() });
   });
 
-  $('summarize').addEventListener('click', () => { notice(''); push({ t: 'summarize' }); });
+  $('summarize').addEventListener('click', () => {
+    notice('');
+    if (!canReopen()) return push({ t: 'summarize' });
+    hidden = false;
+    drawSummary();
+    drawActions();
+  });
   const asking = (yes) => { $('ask-form').hidden = !yes; drawActions(); if (yes) $('ask').focus(); };
   $('other').addEventListener('click', () => asking(true));
   $('ask-cancel').addEventListener('click', () => asking(false));
