@@ -5,9 +5,14 @@
  * daily, so an IP address cannot be worked back out of the record.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { claimRoom, limitsFrom } from './rules.js';
+import { claimRoom, limitsFrom, roomsLeft } from './rules.js';
 
 export class Budget extends DurableObject {
+  async left() {
+    const limits = limitsFrom(this.env);
+    return { left: roomsLeft(await this.ctx.storage.get('ledger'), Date.now(), limits), limit: limits.daily };
+  }
+
   async claim(ip) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();

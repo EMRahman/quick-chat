@@ -2,6 +2,7 @@
  * QuickChat: the Worker in front of the rooms.
  *
  *   POST /api/rooms              { topic, siteKey? } → { path, code, ownerKey }
+ *   GET  /api/rooms              { left, limit }: public rooms left today
  *   POST /api/owner              { siteKey } → 204 if it is the site owner's key
  *   GET  /api/rooms/:code/ws     WebSocket into that room
  *
@@ -20,6 +21,10 @@ export default {
     const url = new URL(request.url);
     // Browsers set Origin and pages cannot change it, so other sites are kept out.
     const sameSite = request.headers.get('Origin') === url.origin;
+
+    if (url.pathname === '/api/rooms' && request.method === 'GET') {
+      return json(await env.BUDGET.get(env.BUDGET.idFromName('budget')).left());
+    }
 
     if ((url.pathname === '/api/rooms' || url.pathname === '/api/owner') && request.method === 'POST') {
       if (!sameSite) return json({ error: 'origin' }, 403);

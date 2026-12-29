@@ -91,6 +91,12 @@ export function claimRoom(ledger, now, network, limits) {
   return { ok: true, ledger: l };
 }
 
+/* Public rooms still to be had today, without claiming one. */
+export function roomsLeft(ledger, now, limits) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  return Math.max(0, limits.daily - (ledger && ledger.day === today ? ledger.rooms : 0));
+}
+
 /*
  * The site owner's key skips the room limits. A key under 16 characters could
  * be guessed, so it counts as not set. Compared without leaking, through

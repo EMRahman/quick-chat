@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimRoom, clean, freshBucket, isCode, labelDue, limitsFrom, newCode, ownerKeyMatches, roomPath, slug, takeToken } from '../src/rules.js';
+import { claimRoom, clean, freshBucket, isCode, labelDue, limitsFrom, newCode, ownerKeyMatches, roomPath, roomsLeft, slug, takeToken } from '../src/rules.js';
 
 test('codes are valid, and paths keep the code last', () => {
   for (let i = 0; i < 200; i++) assert.ok(isCode(newCode()));
@@ -48,4 +48,12 @@ test('only the exact owner key works, and a short one never does', () => {
   for (const bad of [key + 'x', key.slice(1), '', undefined, 7]) assert.ok(!ownerKeyMatches(bad, key));
   assert.ok(!ownerKeyMatches('short', 'short'));
   assert.ok(!ownerKeyMatches(undefined, undefined));
+});
+
+test('rooms left counts down, never below zero, and resets at midnight UTC', () => {
+  const now = Date.UTC(2026, 11, 29, 23, 59);
+  const limits = { daily: 10, hourly: 5 };
+  const used = (rooms) => ({ day: '2026-12-29', rooms });
+  assert.deepEqual([undefined, used(3), used(12)].map((l) => roomsLeft(l, now, limits)), [10, 7, 0]);
+  assert.equal(roomsLeft(used(10), now + 120000, limits), 10);
 });

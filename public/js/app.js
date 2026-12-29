@@ -32,6 +32,7 @@ else gone(false);
 function startPage() {
   show('start');
   $('is-owner').hidden = !store.get('site-key');
+  showRoomsLeft();
   if (matchMedia('(hover: hover)').matches) $('topic').focus();
   $('open-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -60,7 +61,18 @@ function startPage() {
     $('open').disabled = false;
   });
   // Coming back with the Back button restores the page as it was left.
-  addEventListener('pageshow', () => { $('open').disabled = false; });
+  addEventListener('pageshow', (e) => { $('open').disabled = false; if (e.persisted) showRoomsLeft(); });
+}
+
+/* Only information: if it cannot be fetched, opening a room still works. */
+async function showRoomsLeft() {
+  try {
+    const { left, limit } = await (await fetch('/api/rooms')).json();
+    if (!Number.isInteger(left)) return;
+    $('rooms-left').textContent = left
+      ? `${left} of ${limit} public rooms left today`
+      : `No public rooms left today. New ones open at ${resetTime()}.`;
+  } catch { /* fine */ }
 }
 
 /* ---------- owner: keeps the site owner's key on this device ---------- */
@@ -113,6 +125,13 @@ function gone(ended) {
   show('gone');
 }
 
+/* Shown while waiting: joining is retried, and the room appears once there is space. */
+function full() {
+  $('gone-title').textContent = 'This room is full';
+  $('gone-text').textContent = "60 people are already here. Keep this page open and you'll join when someone leaves.";
+  show('gone');
+}
+
 /* ---------- room ---------- */
 
 function startRoom(code) {
@@ -150,6 +169,7 @@ function startRoom(code) {
         return gone(e.code === 4410 || welcomed);
       }
       online(false);
+      if (e.code === 4429) full();
       setTimeout(connect, e.code === 4429 ? 15000 : Math.min(10000, 500 * 2 ** tries++));
     };
   }
