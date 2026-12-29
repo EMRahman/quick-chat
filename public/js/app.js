@@ -140,7 +140,7 @@ function startRoom(code) {
   store.set('room:' + code, seat);
 
   let ws, over = false, welcomed = false, tries = 0, alive = 0;
-  let me = '', here = 1, endsAt = 0, label = 'Summarize', summary = null, hidden = false, working = false;
+  let me = '', owner = false, here = 1, endsAt = 0, label = 'Summarize', summary = null, hidden = false, working = false;
   let messages = [];
   const waiting = new Map(); // cid → a message of ours the room has not confirmed
   const typists = new Map(); // who → { name, timer }
@@ -205,11 +205,11 @@ function startRoom(code) {
     if (m.t === 'welcome') {
       welcomed = true;
       tries = 0;
-      me = m.me; here = m.here; label = m.label; summary = m.summary; messages = m.messages;
+      me = m.me; owner = m.owner; here = m.here; label = m.label; summary = m.summary; messages = m.messages;
       endsAt = Date.now() + m.left;
       $('room-name').textContent = m.topic || 'QuickChat room';
       document.title = (m.topic || 'Room') + ' · QuickChat';
-      $('end').hidden = !m.owner;
+      $('end').hidden = !owner;
       for (const x of messages) waiting.delete(x.cid);
       for (const [cid, x] of waiting) push({ t: 'say', cid, name: x.name, text: x.text });
       show('room');
@@ -323,12 +323,15 @@ function startRoom(code) {
 
   function drawActions() {
     const asking = !$('ask-form').hidden;
-    $('actions').hidden = asking || messages.length < 3;
+    const ready = messages.length >= 3;
+    // Only the room's creator can ask for a summary; everyone sees the result.
+    $('actions').hidden = asking || !owner;
+    $('other').hidden = !ready;
     const upToDate = summary && !hidden && !summary.question && fresh() === 0 && !working;
     const b = $('summarize');
     b.hidden = !!upToDate;
-    b.textContent = working ? 'Summarizing…' : summary && !hidden && !summary.question ? 'Update' : label;
-    b.disabled = $('other').disabled = working || !connected;
+    b.textContent = !ready ? 'Summarize after 3 messages' : working ? 'Summarizing…' : summary && !hidden && !summary.question ? 'Update' : label;
+    b.disabled = $('other').disabled = !ready || working || !connected;
   }
 
   function drawFresh() {

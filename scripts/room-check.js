@@ -72,6 +72,11 @@ await order(jo, 'Alex', 'Latte for me');
 await order(sam, 'Sam', 'Flat white for me');
 await order(jo, 'Alex', 'Actually make that a tea, just milk');
 priya.send({ t: 'summarize' });
+await new Promise((r) => setTimeout(r, 500));
+assert.ok(!sam.got.some((m) => m.t === 'working'));
+ok('only the owner can ask for a summary');
+
+sam.send({ t: 'summarize' });
 const { summary } = await jo.until((m) => m.t === 'summary');
 console.log(JSON.stringify(summary, null, 1));
 assert.equal(summary.items.reduce((a, i) => a + i.n, 0), 4);
@@ -80,8 +85,8 @@ assert.ok(!summary.items.some((i) => /latte/i.test(i.what)));
 ok('everyone gets the round-up: 4 drinks, and no latte');
 
 await new Promise((r) => setTimeout(r, 4200));
-jo.send({ t: 'summarize', question: 'Who needs milk?' });
-const { summary: asked } = await sam.until((m) => m.summary?.question);
+sam.send({ t: 'summarize', question: 'Who needs milk?' });
+const { summary: asked } = await jo.until((m) => m.summary?.question);
 console.log(JSON.stringify(asked));
 assert.match(asked.answer, /Priya/);
 ok('a typed question is answered from the chat');

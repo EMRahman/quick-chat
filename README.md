@@ -6,7 +6,7 @@
 
 **Try it:** <https://quick-chat.ehsanr-web.workers.dev> (the demo allows 10 new rooms a day)
 
-A temporary group chat you open with a link. No accounts. Rooms are deleted after 24 hours, or sooner if the person who opened one ends it. Cloudflare Workers AI summarizes the chat when someone asks.
+A temporary group chat you open with a link. No accounts. Rooms are deleted after 24 hours, or sooner if the person who opened one ends it. Cloudflare Workers AI summarizes the chat when the room's creator asks.
 
 ## Run it
 
@@ -31,7 +31,7 @@ Local development needs `wrangler login`, because Workers AI has no local versio
 | `src/budget.js` | Limits how many new rooms can be opened. |
 | `src/summary.js` | Prompts, and the parsing of what the models send back. |
 
-**The summary button.** Clef Flash reads the chat after three messages, then every four, and picks one of four labels: Round up, Count votes, List actions or Summarize. If it is unsure, the button says Summarize. "Something else" lets anyone type their own question.
+**The summary button.** Clef Flash reads the chat after three messages, then every four, and picks one of four labels: Round up, Count votes, List actions or Summarize. If it is unsure, the button says Summarize. "Something else" takes a typed question instead. Only the person who opened the room has these buttons, because only their browser holds that room's key. Everyone sees the summary.
 
 **Summaries.** Gemma 4 26B writes them, and the code does the counting. A summary is reused until the chat changes.
 

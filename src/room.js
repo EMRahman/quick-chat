@@ -80,7 +80,8 @@ export class Room extends DurableObject {
     if (me.who === null) return m?.t === 'join' ? this.join(ws, me, m) : shut(ws, CLOSE.bad, 'expected join');
     if (m?.t === 'say') return this.say(ws, me, m, now);
     if (m?.t === 'typing') return this.typing(ws, me, m);
-    if (m?.t === 'summarize') return this.summarize(ws, m, now);
+    // Summaries and ending the room belong to the person who opened it.
+    if (m?.t === 'summarize') return me.owner ? this.summarize(ws, m, now) : undefined;
     if (m?.t === 'end') return me.owner ? this.close(CLOSE.ended, 'ended') : undefined;
   }
 
