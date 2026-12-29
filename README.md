@@ -31,9 +31,9 @@ Local development needs `wrangler login`, because Workers AI has no local versio
 | `src/budget.js` | Limits how many new rooms can be opened. |
 | `src/summary.js` | Prompts, and the parsing of what the models send back. |
 
-**The summary button.** Clef Flash reads the chat after three messages, then every four, and picks one of four labels: Round up, Count votes, List actions or Summarize. If it is unsure, the button says Summarize. "Something else" takes a typed question instead. Only the person who opened the room has these buttons, because only their browser holds that room's key. Everyone sees the summary.
+**The summary button.** Clef Flash reads the chat at the first message, the third, then every four, and picks one of four labels: Round up, Count votes, List actions or Summarize. If it is unsure, the button says Summarize. "Something else" takes a typed question instead. Only the person who opened the room has these buttons, because only their browser holds that room's key. Everyone sees the summary.
 
-**Summaries.** Gemma 4 26B writes them, and the code does the counting. A summary is reused until the chat changes.
+**Summaries.** Gemma 4 26B writes them, and the code does the counting. A summary is reused until the chat changes. One message is enough, so you can paste notes, an email or another chat, summarize it, and discuss it underneath.
 
 ## Settings (`vars` in `wrangler.jsonc`)
 
@@ -43,7 +43,7 @@ Local development needs `wrangler login`, because Workers AI has no local versio
 | `HOURLY_ROOMS_PER_NETWORK` | 5 | New rooms an hour from one network |
 | `SUMMARY_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Must accept chat messages |
 
-A room holds 60 people and 1,000 messages, and can make 60 AI calls.
+A room holds 60 people and 1,000 messages of up to 8,000 characters each, and can make 60 AI calls.
 
 ### Your own rooms
 

@@ -2,6 +2,7 @@
  * app.js: the whole page. Four views (start, room, gone, owner) and one WebSocket.
  * Everything that came from another person is written with textContent.
  */
+const MAX_TEXT = 8000; // as in src/rules.js
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -238,7 +239,7 @@ function startRoom(code) {
         // Not accepted: hand the words back rather than lose them.
         const lost = waiting.get(m.cid);
         waiting.delete(m.cid);
-        if (!$('msg').value) $('msg').value = lost.text;
+        if (!$('msg').value) { $('msg').value = lost.text; fit(); }
         drawAll();
       }
       notice({
@@ -304,6 +305,15 @@ function startRoom(code) {
       } else if (part) text.append(part);
     }
     row.append(el('span', 'name', m.name), text);
+    // A long paste starts folded, so it does not bury the chat.
+    if (m.text.length > 500 || m.text.split('\n').length > 9) {
+      const more = el('button', 'more', 'Show all');
+      text.classList.add('long');
+      more.addEventListener('click', () => {
+        more.textContent = text.classList.toggle('long') ? 'Show all' : 'Show less';
+      });
+      row.append(more);
+    }
     return row;
   }
 
@@ -323,14 +333,14 @@ function startRoom(code) {
 
   function drawActions() {
     const asking = !$('ask-form').hidden;
-    const ready = messages.length >= 3;
+    const ready = messages.length > 0;
     // Only the room's creator can ask for a summary; everyone sees the result.
     $('actions').hidden = asking || !owner;
     $('other').hidden = !ready;
     const upToDate = summary && !hidden && !summary.question && fresh() === 0 && !working;
     const b = $('summarize');
     b.hidden = !!upToDate;
-    b.textContent = !ready ? 'Summarize after 3 messages' : working ? 'Summarizing…' : summary && !hidden && !summary.question ? 'Update' : label;
+    b.textContent = !ready ? 'Summarize after the first message' : working ? 'Summarizing…' : summary && !hidden && !summary.question ? 'Update' : label;
     b.disabled = $('other').disabled = !ready || working || !connected;
   }
 
@@ -385,19 +395,36 @@ function startRoom(code) {
     const typed = name || $('who').value.trim();
     if (!text) return typed ? $('msg').focus() : undefined;
     if (!typed) return $('who').focus();
+    const over = [...text].length - MAX_TEXT;
+    if (over > 0) return notice(`That's ${over.toLocaleString()} characters too long. Split it into two messages.`);
     if (!name) { name = typed; store.set('name', name); }
     const cid = newId();
     waiting.set(cid, { name, text });
     push({ t: 'say', cid, name, text }); // if offline, it goes on reconnecting
     $('msg').value = '';
+    fit();
+    notice('');
     lastTyped = 0;
     $('scroll').scrollTop = 0;
     drawAll();
     $('msg').focus();
   });
 
+  /* The box grows with what is in it, up to its CSS maximum. */
+  function fit() {
+    $('msg').style.height = '';
+    if ($('msg').value) $('msg').style.height = $('msg').scrollHeight + 'px';
+  }
+  // Enter sends; Shift and Enter starts a new line.
+  $('msg').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    $('say-form').requestSubmit();
+  });
+
   let lastTyped = 0;
   $('msg').addEventListener('input', () => {
+    fit();
     if (!$('msg').value || Date.now() - lastTyped < 2500) return;
     lastTyped = Date.now();
     push({ t: 'typing', name: name || $('who').value.trim() });

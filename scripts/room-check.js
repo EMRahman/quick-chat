@@ -91,6 +91,18 @@ console.log(JSON.stringify(asked));
 assert.match(asked.answer, /Priya/);
 ok('a typed question is answered from the chat');
 
+const paste = await (await open('Notes')).json();
+const lee = join(paste.code, { ownerKey: paste.ownerKey });
+await lee.until((m) => m.t === 'welcome');
+lee.say('Lee', 'Notes from Monday:\n\n- The launch moves to 14 March.\n- Ana writes the press note.\n- Budget is still not agreed.');
+assert.match((await lee.until((m) => m.t === 'msg')).m.text, /Monday:\n\n- The/);
+lee.send({ t: 'summarize' });
+const { summary: notes } = await lee.until((m) => m.t === 'summary');
+console.log(JSON.stringify(notes, null, 1));
+assert.match(JSON.stringify(notes.items), /14 March|March 14/);
+lee.send({ t: 'end' });
+ok('one pasted message is enough for a summary, and keeps its lines');
+
 priya.send({ t: 'end' });
 await new Promise((r) => setTimeout(r, 300));
 assert.equal(jo.closed, null);

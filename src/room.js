@@ -13,7 +13,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { sha256 } from './budget.js';
 import {
   CLOSE, LIFE_MS, MAX_AI_CALLS, MAX_FRAME, MAX_MESSAGES, MAX_NAME, MAX_QUESTION, MAX_SOCKETS, MAX_TEXT,
-  SUMMARY_GAP_MS, clean, freshBucket, labelDue, takeToken
+  SUMMARY_GAP_MS, clean, cleanText, freshBucket, labelDue, takeToken
 } from './rules.js';
 import {
   DEFAULT_KIND, LABEL_MODEL, isQuotaError, labelFor, labelRequest, readLabel, readSummary, summaryRequest
@@ -113,7 +113,7 @@ export class Room extends DurableObject {
   }
 
   async say(ws, me, m, now) {
-    const text = clean(m.text, MAX_TEXT);
+    const text = cleanText(m.text, MAX_TEXT);
     const name = clean(m.name, MAX_NAME) || 'Guest';
     const cid = typeof m.cid === 'string' && /^[\w-]{8,40}$/.test(m.cid) ? m.cid : null;
     if (!text || !cid) return;
@@ -146,7 +146,9 @@ export class Room extends DurableObject {
     let kind = ai.kind;
     try {
       const { topic } = await this.ctx.storage.get('meta');
-      kind = readLabel(await inTime(this.env.AI.run(LABEL_MODEL, labelRequest(topic, this.messages()))));
+      const messages = this.messages();
+      const raw = await inTime(this.env.AI.run(LABEL_MODEL, labelRequest(topic, messages)));
+      kind = readLabel(raw, new Set(messages.map((m) => m.who)).size);
     } catch (err) {
       console.log(JSON.stringify({ event: 'label-failed', error: String(err?.message || err).slice(0, 200) }));
     } finally {

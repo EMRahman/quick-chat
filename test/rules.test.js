@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimRoom, clean, freshBucket, isCode, labelDue, limitsFrom, newCode, ownerKeyMatches, roomPath, roomsLeft, slug, takeToken } from '../src/rules.js';
+import { claimRoom, clean, cleanText, freshBucket, isCode, labelDue, limitsFrom, newCode, ownerKeyMatches, roomPath, roomsLeft, slug, takeToken } from '../src/rules.js';
 
 test('codes are valid, and paths keep the code last', () => {
   for (let i = 0; i < 200; i++) assert.ok(isCode(newCode()));
@@ -23,8 +23,9 @@ test('frames are limited after a burst, and recover', () => {
   assert.ok(takeToken(b, 1000));
 });
 
-test('the label is checked at 3 messages, then every 4', () => {
-  assert.deepEqual([1, 2, 3].map((n) => labelDue(n, 0)), [false, false, true]);
+test('the label is checked at message 1, then 3, then every 4', () => {
+  assert.deepEqual([0, 1].map((n) => labelDue(n, 0)), [false, true]);
+  assert.deepEqual([2, 3].map((n) => labelDue(n, 1)), [false, true]);
   assert.deepEqual([4, 6, 7].map((n) => labelDue(n, 3)), [false, false, true]);
 });
 
@@ -56,4 +57,9 @@ test('rooms left counts down, never below zero, and resets at midnight UTC', () 
   const used = (rooms) => ({ day: '2026-12-29', rooms });
   assert.deepEqual([undefined, used(3), used(12)].map((l) => roomsLeft(l, now, limits)), [10, 7, 0]);
   assert.equal(roomsLeft(used(10), now + 120000, limits), 10);
+});
+
+test('a pasted message keeps its lines but not control characters', () => {
+  assert.equal(cleanText('\r\n One  \r\n\r\n\r\n\r\n  - two\u202e\u0007\n', 100), 'One\n\n  - two');
+  assert.equal([...cleanText('x'.repeat(9000), 8000)].length, 8000);
 });

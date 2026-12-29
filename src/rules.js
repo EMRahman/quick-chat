@@ -5,9 +5,9 @@
 export const LIFE_MS = 24 * 60 * 60 * 1000;
 export const MAX_TOPIC = 60;
 export const MAX_NAME = 24;
-export const MAX_TEXT = 500;
+export const MAX_TEXT = 8000; // room to paste notes, an email or another chat; app.js has it too
 export const MAX_QUESTION = 120;
-export const MAX_FRAME = 4096;
+export const MAX_FRAME = 60000; // the longest message, even if JSON escapes much of it
 export const MAX_MESSAGES = 1000;
 export const MAX_SOCKETS = 60;
 export const MAX_AI_CALLS = 60; // per room, labels and summaries together
@@ -59,6 +59,19 @@ export function clean(value, max) {
   return [...flat].slice(0, max).join('').trim();
 }
 
+/* A message: like clean(), but its line breaks and indents survive. */
+export function cleanText(value, max) {
+  if (typeof value !== 'string') return '';
+  const text = value
+    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(/\t/g, '  ')
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, '')
+    .replace(/[^\S\n]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return [...text].slice(0, max).join('').trim();
+}
+
 /* Token bucket: a burst of 12 frames, then 2 a second. */
 const BURST = 12;
 const PER_SECOND = 2;
@@ -69,10 +82,11 @@ export function takeToken(bucket, now) {
 }
 
 /*
- * When to ask the classifier again: at the third message, then once every
- * four. Not on every message, which would waste the daily allowance.
+ * When to ask the classifier: at the first message, which may be a long paste,
+ * at the third, then once every four. Not on every message, which would waste
+ * the daily allowance.
  */
-export const labelDue = (count, lastAt) => count >= 3 && (lastAt === 0 || count - lastAt >= 4);
+export const labelDue = (count, lastAt) => count >= (lastAt === 0 ? 1 : lastAt < 3 ? 3 : lastAt + 4);
 
 /* Count one new room against the day's limit and the network's hourly limit. */
 export function claimRoom(ledger, now, network, limits) {
