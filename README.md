@@ -46,7 +46,7 @@ The count uses the neurons or tokens Cloudflare reports for each call. It covers
 | `DAILY_ROOM_LIMIT` | 10 | New rooms a day, for everyone together |
 | `HOURLY_ROOMS_PER_NETWORK` | 5 | New rooms an hour from one network |
 | `DAILY_NEURONS` | 10000 | Neurons a day, for all rooms together |
-| `ROOM_NEURONS` | 1000 | Neurons each room can use |
+| `ROOM_NEURONS` | 300 | Neurons each room can use |
 | `SUMMARY_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Must accept chat messages |
 
 A room holds 60 people and 1,000 messages of up to 8,000 characters each.
