@@ -152,6 +152,6 @@ export function limitsFrom(env) {
     daily: num(env.DAILY_ROOM_LIMIT, 10),
     hourly: num(env.HOURLY_ROOMS_PER_NETWORK, 5),
     neurons: num(env.DAILY_NEURONS, 10000),
-    roomNeurons: num(env.ROOM_NEURONS, 1000)
+    roomNeurons: num(env.ROOM_NEURONS, 300)
   };
 }
